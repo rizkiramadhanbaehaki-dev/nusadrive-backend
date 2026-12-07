@@ -2,10 +2,6 @@ const express = require('express');
 const cors = require('cors');
 const path = require('path');
 const fs = require('fs');
-const uploadDir = path.join(__dirname, 'uploads');
-if (!fs.existsSync(uploadDir)) {
-  fs.mkdirSync(uploadDir, { recursive: true });
-}
 const bcrypt = require('bcryptjs');
 require('dotenv').config();
 
@@ -20,22 +16,27 @@ const dashboardRoutes = require('./routes/dashboardRoutes');
 const app = express();
 const PORT = process.env.PORT || 5000;
 
-// Middleware Global
+// Folder uploads otomatis menyesuaikan lingkungan lokal vs Vercel
+const uploadDir = process.env.VERCEL ? '/tmp/uploads' : path.join(__dirname, 'uploads');
+if (!fs.existsSync(uploadDir)) {
+  fs.mkdirSync(uploadDir, { recursive: true });
+}
+
+// Middleware global
 app.use(cors());
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
+app.use('/uploads', express.static(uploadDir));
 
-// Akses folder uploads secara publik agar foto bisa tampil di HP
-app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
-
-// Routes
+// Endpoint cek status server
 app.get('/', (req, res) => {
   res.json({
     success: true,
-    message: 'API Rental Motor & Mobil Multi-Mitra berjalan lancar!',
+    message: 'API NusaDrive berjalan dengan baik!',
   });
 });
 
+// Routes API
 app.use('/api/auth', authRoutes);
 app.use('/api/vehicles', vehicleRoutes);
 app.use('/api/bookings', bookingRoutes);
@@ -43,35 +44,33 @@ app.use('/api/services', serviceRoutes);
 app.use('/api/incidents', incidentRoutes);
 app.use('/api/dashboard', dashboardRoutes);
 
-// Error Handler untuk Multer & error lainnya
-app.use((err, req, res, next) => {
-  console.error(err.stack);
-  res.status(400).json({
-    success: false,
-    message: err.message || 'Terjadi kesalahan pada server.',
-  });
-});
-
-// Fungsi otomatis membuat akun Admin default jika belum ada
-const seedDefaultAdmin = async () => {
+// Fungsi membuat akun Admin default jika belum ada di database
+const initDefaultAdmin = async () => {
   try {
-    const [admins] = await db.query("SELECT id FROM users WHERE role = 'admin' LIMIT 1");
-    if (admins.length === 0) {
-      const salt = await bcrypt.genSalt(10);
-      const hashedPassword = await bcrypt.hash('admin123', salt);
+    const [existing] = await db.query(
+      'SELECT id FROM users WHERE email = ?',
+      ['admin@rental.com']
+    );
+    if (existing.length === 0) {
+      const hashedPassword = await bcrypt.hash('admin123', 10);
       await db.query(
-        "INSERT INTO users (name, email, password, phone, role) VALUES (?, ?, ?, ?, 'admin')",
-        ['Admin Utama', 'admin@rental.com', hashedPassword, '081234567890']
+        'INSERT INTO users (name, email, password, phone, role) VALUES (?, ?, ?, ?, ?)',
+        ['Admin NusaDrive', 'admin@rental.com', hashedPassword, '081234567890', 'admin']
       );
-      console.log('👤 Akun Admin default dibuat -> Email: admin@rental.com | Pass: admin123');
+      console.log('✅ Akun admin default berhasil dibuat (admin@rental.com / admin123)');
     }
   } catch (error) {
     console.error('Gagal membuat akun admin default:', error.message);
   }
 };
 
-// Jalankan Server
-app.listen(PORT, '0.0.0.0', async () => {
-  console.log(`🚀 Server berjalan di http://localhost:${PORT}`);
-  await seedDefaultAdmin();
-});
+initDefaultAdmin();
+
+// Jalankan port hanya di lokal (Vercel menangani serverless otomatis via module.exports)
+if (!process.env.VERCEL) {
+  app.listen(PORT, () => {
+    console.log(`🚀 Server berjalan di http://localhost:${PORT}`);
+  });
+}
+
+module.exports = app;
